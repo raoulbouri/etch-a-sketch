@@ -42,6 +42,8 @@ APPROACH_M = 0.05                    # approach pose: straight above the grasp
 HANDOVER_Z_M = 0.20                  # above a knob, inside BOTH the re-locate envelope (floor 0.188 m) and the
                                      # drawing envelope, so demo.py can switch routines without a move outside one
 ROUTINE_FLOOR_M = 0.20               # views keep the tool frame at least this high
+MIN_VIEW_RHO_M = 0.20                # tool distance from the base axis for close views; 0.17 let the planner pick a
+                                     # view at 0.195 m with a 34 deg wrist turn that the arm aborted (2026-11-29)
 SIDEWAYS_TOL_MM = 3.0               # knob grasp, predicted vs hand-corrected
 HEIGHT_TOL_MM = 5.0                 # hand grasp heights of one knob spread ~4 mm (2026-11-24): height is grip choice
 
@@ -109,7 +111,7 @@ def plan(a) -> None:
                      for v in layout.values()])
     st = W.arm_status()
     start = W.tool_pose(st)
-    lim = V.ViewLimits(rho_min_m=0.17, rho_max_m=a.rho_max, dist_m=(0.35, 0.50), n_dist=3, tilts_deg=(0, 10, 20, 30),
+    lim = V.ViewLimits(rho_min_m=MIN_VIEW_RHO_M, rho_max_m=a.rho_max, dist_m=(0.35, 0.50), n_dist=3, tilts_deg=(0, 10, 20, 30),
                        min_visible=1.0, margin_px=60.0, tool_z_min_m=ROUTINE_FLOOR_M)
     # predict the views with the CALIBRATED camera (the K_GUESS principal point is 117 px off: a marker fell out of view)
     cands = V.candidates(pts, lim, K=W.load_calibration()[0], ref_x=W.camera_pose(st).R.apply([1.0, 0.0, 0.0]))
@@ -250,7 +252,7 @@ def visible(cam, pts, K, margin_px=40.0) -> bool:
 
 def view_limits(rho_max):
     from etch_sim.real import view_plan as V
-    return V.ViewLimits(rho_min_m=0.17, rho_max_m=rho_max, dist_m=(0.35, 0.50), n_dist=3, tilts_deg=(0, 10, 20, 30),
+    return V.ViewLimits(rho_min_m=MIN_VIEW_RHO_M, rho_max_m=rho_max, dist_m=(0.35, 0.50), n_dist=3, tilts_deg=(0, 10, 20, 30),
                         min_visible=1.0, margin_px=60.0, tool_z_min_m=ROUTINE_FLOOR_M)
 
 
