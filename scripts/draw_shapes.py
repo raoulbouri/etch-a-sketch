@@ -81,6 +81,8 @@ def main() -> None:
     ap.add_argument("shape", choices=["square", "rectangle", "triangle", "circle", "spiral", "picture"])
     ap.add_argument("--image", help="picture: image file, or house / circle / heart / pieces")
     ap.add_argument("--budget", type=float, default=600.0, help="picture: time budget, s (sets the staircase tolerance)")
+    ap.add_argument("--margin", type=float, default=8.0,
+                    help="picture: blank border around the drawing, mm; the picture is scaled to fill the rest of the screen")
     ap.add_argument("--size", type=float, default=30.0, help="side / width / triangle leg / circle diameter / spiral outer width, mm")
     ap.add_argument("--steps", type=int, default=4, help="triangle stairs, circle steps per quadrant, or spiral loops")
     ap.add_argument("--start", required=True, help="pen position now, 'x,y' mm from the left and bottom edges")
@@ -108,7 +110,8 @@ def main() -> None:
     if a.shape == "picture":
         if not a.image:
             raise SystemExit("picture needs --image")
-        pp = PlanParams(screen_mm=(toy.x.travel_mm, toy.y.travel_mm), switch_s=SWITCH_S, knob_speed_dps=speed, calib=calib)
+        pp = PlanParams(screen_mm=(toy.x.travel_mm, toy.y.travel_mm), margin_mm=a.margin, switch_s=SWITCH_S,
+                        knob_speed_dps=speed, calib=calib)
         route = plan_for_budget(picture(a.image), a.budget, pp, pen_mm=tuple(origin))
         moves, origin = route.moves, np.array(route.start_mm)
         st = route.stats

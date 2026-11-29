@@ -61,18 +61,37 @@ def say(msg: str) -> None:
 
 
 class Server:
-    """The aims-kinova motion server for one envelope, started in the container. Its approval prompt is shown here and
-    read from this terminal: the person running the demo types `yes`. Stopping it ends the routine (Base.Stop)."""
+    """The aims-kinova motion server for one envelope, started in the container. Stopping it ends the routine (Base.Stop).
+
+    Approval: the server's own summary of the envelope (kinova.envelope's Envelope.summary(), the exact text the server
+    would print) is shown here and the person running the demo types `yes` in THIS terminal; only then is the server
+    started with --yes (aims-kinova CLAUDE.md rule 1: a human reads that summary and approves it). The server cannot
+    read the answer itself: with its output piped through this script, docker gives it no terminal and it refuses."""
 
     def __init__(self, envelope: Path, rotate_dps: float | None = None):
         name = f"/tmp/demo_{envelope.name}"
         subprocess.run(["docker", "compose", "cp", str(envelope), f"kinova:{name}"], cwd=W.KINOVA_DIR, check=True,
                        capture_output=True)
-        cmd = ["docker", "compose", "exec", "-i"]
+        summary = subprocess.run(
+            ["docker", "compose", "exec", "-T", "kinova", "with-ros.sh", "python3", "-c",
+             f"from kinova.envelope import load_envelope; print(load_envelope({name!r}).summary())"],
+            cwd=W.KINOVA_DIR, capture_output=True, text=True)
+        if summary.returncode != 0 or not summary.stdout.strip():
+            raise SystemExit(f"could not read the envelope summary for {envelope.name}: {summary.stderr.strip()[-300:]}")
+        print(f"\n>>> MOTION: {summary.stdout.strip()}", flush=True)
+        if rotate_dps:
+            print(f">>> knob turns at up to {rotate_dps:g} deg/s (KINOVA_ROTATE_MAX_DPS for this arm)", flush=True)
+        if not sys.stdin.isatty():
+            raise SystemExit("approval needs a person at this terminal: run the demo in your own terminal. Nothing moved.")
+        if input(">>> Type 'yes' to approve this envelope (e-stop in reach?): ").strip().lower() != "yes":
+            raise SystemExit("not approved: demo stopped. Nothing moved.")
+        cmd = ["docker", "compose", "exec", "-T"]
         if rotate_dps:
             cmd += ["-e", f"KINOVA_ROTATE_MAX_DPS={rotate_dps:g}"]
-        cmd += ["kinova", "with-ros.sh", "python3", "-u", "-m", "kinova.server", "--envelope", name, "--host", "0.0.0.0"]
-        self.p = subprocess.Popen(cmd, cwd=W.KINOVA_DIR, stdin=None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cmd += ["kinova", "with-ros.sh", "python3", "-u", "-m", "kinova.server", "--envelope", name, "--host", "0.0.0.0",
+                "--yes"]
+        self.p = subprocess.Popen(cmd, cwd=W.KINOVA_DIR, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT)
         self.out, self.ready = "", threading.Event()
         threading.Thread(target=self._echo, daemon=True).start()
         while not self.ready.wait(0.2):
@@ -122,7 +141,10 @@ def run(cmd: list[str]) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("shape", choices=["square", "rectangle", "triangle", "circle", "spiral"])
+    ap.add_argument("shape", choices=["square", "rectangle", "triangle", "circle", "spiral", "picture"])
+    ap.add_argument("--image", help="picture: image file (dark lines on white), planned by the S3 planner")
+    ap.add_argument("--margin", type=float, default=20.0, help="picture: blank border around the drawing, mm")
+    ap.add_argument("--budget", type=float, default=600.0, help="picture: time budget, s")
     ap.add_argument("--size", type=float, default=60.0)
     ap.add_argument("--steps", type=int, default=6)
     ap.add_argument("--start", required=True, help="pen 'x,y' mm from the screen's left / bottom edge (by eye)")
@@ -133,6 +155,10 @@ def main() -> None:
     a = ap.parse_args()
     shape = [a.shape, "--size", f"{a.size:g}", "--steps", str(a.steps), "--start", a.start, "--start-unc", f"{a.start_unc:g}",
              "--knob-dps", f"{a.knob_dps:g}", "--slow-dps", f"{a.slow_dps:g}"]
+    if a.shape == "picture":
+        if not a.image:
+            raise SystemExit("picture needs --image")
+        shape += ["--image", a.image, "--margin", f"{a.margin:g}", "--budget", f"{a.budget:g}"]
     t0 = time.time()
 
     say("1/5 checks")

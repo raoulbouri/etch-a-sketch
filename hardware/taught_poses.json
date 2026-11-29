@@ -43,7 +43,8 @@
     "closed": 1.0,
     "held_min": 0.3,
     "held_max": 0.9,
-    "light": 0.61
+    "light": 0.61,
+    "light_ease": 0.01
   },
   "j6_deg_per_knob_deg": {
     "x": -1.0,

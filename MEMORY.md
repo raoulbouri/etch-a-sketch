@@ -276,11 +276,18 @@ newest first, timestamped from the system clock).
 - Session 2026-11-24 ~22:10-22:40 (green arm): (1) re-locate twice more, board unchanged -> repeatability 0.3-0.9 mm, knobs
   0.4-1.3 mm. (2) Light grip: target 0.610 (stops 0.606), 0.620, 0.627 ALL turned both knobs +-15 deg at 5 deg/s (Raoul
   watched the pen); J6 torque identical at every level (+0.35/-0.11 Nm), so torque cannot tell slip from turn. 0.610 is
-  the drawing grip (gripper.light in taught_poses.json); the slip point is below 0.606, not yet found. (3) Guarded 10 mm
+  the drawing grip (gripper.light in taught_poses.json); the slip point is below 0.606, not yet found.
+  SUPERSEDED 2026-11-29: see the relative light grip fact below. (3) Guarded 10 mm
   test line on the left knob with the light grip, under etch_draw_workspace_10 with the 0.7 Nm backstop: 55 commands,
   no refusals, backstop never tripped. (4) C4 (pen from wrist frames) BLOCKED: rectified screens are 35-94 % saturated
   (wrist camera auto exposure on the light screen + glare); the new line is not in the images. Next: read the vision
   module's exposure options (read-only) and try fixed lower exposure / glare-free view angles, or use the D435.
+- Relative light grip (verified 2026-11-29, green arm): the knobs now stall at 0.699-0.703 (was ~0.63 on 2026-11-24;
+  narrower grasp spot or gripper read-out shift, unknown), so the fixed light grip 0.610 sat ~9 mm wide and the knobs
+  did not turn (rectangle demo drew nothing). Now gripper.light_ease = 0.010: ease back from THIS grasp's stall (settles
+  ~0.690); ease 0, 0.010 and 0.015 (settles 0.686) all turned both knobs +-45 deg (Raoul watched the pen). Finger gap
+  ~ 85 - 100 x position mm (estimate from the 85 mm stroke and the 22 mm knob). aims-kinova's gripper call returns
+  REACHED within 0.01 of the target, so an ease < 0.01 reads as no change: RealBackend logs the settled position.
 - Xbox pad: input from the connected pad (thumb, stick not centring) aborts CLI moves (ACTION_ABORT after a few mm)
   and drifted the arm 7-18 mm between commands. Unplug the pad's USB during scripted sessions. The arm reads
   "SERVOING_MANUALLY_CONTROLLED" after any CLI command even with the pad unplugged: that state alone is harmless.
@@ -305,6 +312,14 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-11-29 16:37 EST | Raoul Bouri (+ Claude)
+- Rectangle demo (picture 80 x 68 mm, --margin 20, pen start 34,85) drew nothing: fixed light grip 0.610 ~9 mm wider
+  than the knob (stall now ~0.70). Fix: gripper.light_ease 0.010 (stall-relative); grip test eases 0-0.015 all turned.
+- demo.py: picture support, and it now asks for yes itself and starts the server with --yes (the piped server had no TTY
+  and refused). draw_shapes.py --margin. Arm moved into the re-locate box by an approved joint move (0,0,-125,0,-55,90).
+- Rerun with light_ease 0.010 FINISHED (hardware/draw_runs/20261129-164810_picture.json): re-locate rms 3.4 px, 6 grasps all
+  held (stall 0.703-0.707, settled 0.690-0.694), 98 knob commands, 4.9 min drawing; Raoul recorded it.
+
 ### 2026-11-24 23:26 EST | Raoul Bouri (+ Claude)
 - scripts/demo.py: checks -> re-locate (relocate_workspace_10, operator types yes) -> handover pose -> draw
   (etch_draw_workspace_10 at KINOVA_ROTATE_MAX_DPS=30, operator types yes) -> park at z 0.20. The two envelopes did not

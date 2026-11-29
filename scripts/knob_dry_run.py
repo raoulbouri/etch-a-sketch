@@ -20,6 +20,8 @@ ap.add_argument("steps", nargs="*", default=["x:90", "y:-90", "x:360"])
 ap.add_argument("--pause", action="store_true", help="wait for Enter before every arm step")
 ap.add_argument("--poses", default="hardware/taught_poses.json",
                 help="knob poses; hardware/knob_poses_live.json after scripts/relocate.py solve")
+ap.add_argument("--ease", type=float, help="light grip: ease back this much from the stall point (gripper.light_ease)")
+ap.add_argument("--speed", type=float, help="knob speed, deg/s (default knob_speed_dps from --poses)")
 a = ap.parse_args()
 
 
@@ -38,14 +40,19 @@ print("start:", st.get("arm_state"), st["tool_pose"], "gripper", st.get("gripper
 if st.get("arm_state", "ARMSTATE_SERVOING_READY") != "ARMSTATE_SERVOING_READY":
     raise SystemExit(f"arm is {st.get('arm_state')}, not SERVOING_READY. Close the Web App's pose/admittance panel, "
                      "leave the Xbox pad alone (RB then LB resets it), then check with `kinova --json status`.")
-b = RealBackend(c, json.loads(open(a.poses).read()))
+poses = json.loads(open(a.poses).read())
+if a.ease is not None:
+    poses["gripper"]["light_ease"] = a.ease
+if a.speed:
+    poses["knob_speed_dps"] = a.speed
+b = RealBackend(c, poses)
 try:
     for step in a.steps:
         axis, deg = step.split(":")
         deg = float(deg)
         wait(f"grasp the {axis} knob (open to 'pre', move above it, descend 5 cm, close)")
         held = b.grasp_knob(axis)
-        print(f"{axis}: held={held}  gripper={b.log[-1].get('gripper')}")
+        print(f"{axis}: held={held}  stall={b.log[-1].get('stall')}  gripper={b.log[-1].get('gripper')}  settled={b.log[-1].get('settled')}  (ease {b.grip_ease})")
         if not held:
             print("  not held: the gripper did not stall in the expected range; stopping here")
             break
