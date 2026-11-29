@@ -281,6 +281,13 @@ newest first, timestamped from the system clock).
   no refusals, backstop never tripped. (4) C4 (pen from wrist frames) BLOCKED: rectified screens are 35-94 % saturated
   (wrist camera auto exposure on the light screen + glare); the new line is not in the images. Next: read the vision
   module's exposure options (read-only) and try fixed lower exposure / glare-free view angles, or use the D435.
+- Wrist pen sensing, offline re-check 2026-11-29 of the 2026-11-24 frames (before/after the 10 mm test line, views 0 and 4,
+  same poses within 2.5 mm): the new line IS faintly visible; screen saturation 23-39 %, glare region moves with the view.
+  Brightness-normalised, aligned diff finds part of it (3 of 10 mm, ~11 sigma) in view 4; in view 0 it lies in glare.
+  Drawing plane is ~11-12 mm below the marker surface (fit: two views agree in x at 11-12 mm, 1.3 mm left in y) PLACEHOLDER
+  until measured with a ruler. Kortex docs: colour sensor exposure/gain/auto-exposure NOT settable (depth only); colour has
+  brightness/contrast/saturation -4..4, and option values persist across reboots (shared arm: record and restore).
+  Screen views inside relocate_workspace_10 (tool rho <= 0.25 m) are 0.34-0.40 m away: ~3.2-3.8 px/mm, no closer.
 - Xbox pad: input from the connected pad (thumb, stick not centring) aborts CLI moves (ACTION_ABORT after a few mm)
   and drifted the arm 7-18 mm between commands. Unplug the pad's USB during scripted sessions. The arm reads
   "SERVOING_MANUALLY_CONTROLLED" after any CLI command even with the pad unplugged: that state alone is harmless.
@@ -305,6 +312,15 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-11-29 15:53 EST | Raoul Bouri (+ Claude)
+- Design discussion: cursor locate = one short x move + one y move, wrist-camera before/after diff (D435 fallback).
+- Offline check of 2026-11-24 frames: the line is visible but weak; drawing plane ~11-12 mm below markers (PLACEHOLDER).
+- Kortex colour exposure cannot be locked (docs); plan software normalisation + frame averaging + glare-avoiding pose.
+- Decided: an LLM agent (claude-opus-5-5) locates the cursor with tools look / turn_knob (guarded or 15-deg probe) / diff /
+  report_cursor (two measurements within 1.5 mm) / ask_human; hardware tests directly, no sim hard cases.
+- Envelope: aims-kinova PR #5 adds low_zone_z_m (tilt 38 deg only above z 0.188, 5 deg below, upright rotations);
+  hardware/envelopes/cursor_locate_10.json PROPOSED (union of the relocate and draw boxes), not yet approved or run.
+
 ### 2026-11-24 23:26 EST | Raoul Bouri (+ Claude)
 - scripts/demo.py: checks -> re-locate (relocate_workspace_10, operator types yes) -> handover pose -> draw
   (etch_draw_workspace_10 at KINOVA_ROTATE_MAX_DPS=30, operator types yes) -> park at z 0.20. The two envelopes did not
