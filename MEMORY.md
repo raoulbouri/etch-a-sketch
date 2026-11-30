@@ -347,6 +347,11 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-11-29 20:07 EST | Raoul Bouri (+ Claude)
+- Handoff: README "Find the cursor with the wrist camera" + "Open work (handoff, 2026-11-29)" (branch/PR state and
+  9 tasks: merge PRs, pen state across runs, drive-to-start in demo.py, agent loop, optional probe, erase, image->drawing,
+  upload page, loose ends). Probe mode deferred (optional); next owner picks up from the README.
+
 ### 2026-11-29 19:52 EST | Raoul Bouri (+ Claude)
 - End-stop mapping on the green arm (cursor_locate_10, two sessions; Raoul turned the knobs, the arm only looked):
   travel 152.6 x 101.7 mm (assumed 153 x 107), window->travel (-5.1, -3.8). Applied (Raoul's OK): ToyParams, GuardParams,
