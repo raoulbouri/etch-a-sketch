@@ -38,6 +38,8 @@ PX_PER_MM = 3.0           # straightened resolution (native ~3.2-3.8 px/mm from 
 SATURATION = 250          # raw grey counted as glare; 245 (sketch_extract default) flagged unclipped screen (bg ~235-245)
 SCREEN_MAX_SAT = 90       # HSV saturation: the screen is grey (~10-40), the frame red (>150)
 SCREEN_MIN_VAL = 70       # HSV value: the frame's dark lip and deep shadow are not screen
+MAX_CROSSING_GAP_MM = 1.5  # find_move_line: a move's line may dip this long where it crosses an older line
+OLD_LINE_RATIO = 2.0      # diff: on an old line, change counts only if the line got this much stronger
 BORDER_MM = 5.0           # ignore this much inside the screen edge: the frame lip and its shadow read as lines
 ROOT = Path(__file__).resolve().parents[3]
 RELOC = ROOT / "test_images" / "relocate"
@@ -379,6 +381,8 @@ class Segment:
     length_mm: float
     strength_sigma: float       # mean change in noise sigmas
     across_mm: float            # where it runs: y for an x segment, x for a y segment
+    end_hidden: bool = False    # the far end runs into pixels the camera cannot judge (frame lip, edge band, glare):
+                                # the line may continue there, so the end is a lower bound (find_move_line)
 
 
 def _align(before: Look, after: Look, valid: np.ndarray, max_px: float) -> np.ndarray:
@@ -404,7 +408,8 @@ def _shift(img: np.ndarray, t: np.ndarray, nearest: bool = False) -> np.ndarray:
 
 
 def diff(before: Look, after: Look, g: ScreenGeom, k_sigma: float = 5.0, min_len_mm: float = 2.0,
-         max_align_mm: float = 2.0, merge_gap_mm: float = 6.0, merge_across_mm: float = 1.2) -> dict:
+         max_align_mm: float = 2.0, merge_gap_mm: float = 6.0, merge_across_mm: float = 1.2,
+         border_mm: float = BORDER_MM) -> dict:
     """New line segments in `after` that are not in `before` (both straightened into the same screen frame, possibly from
     different views). Only pixels seen without glare in BOTH looks count; a residual shift of up to max_align_mm is
     removed first. Returns {"segments": [Segment...] longest first, "valid": mask, "change": map, "shift_mm": ...}."""
@@ -413,14 +418,19 @@ def diff(before: Look, after: Look, g: ScreenGeom, k_sigma: float = 5.0, min_len
     resp_a = _shift(after.response.astype(np.float32), t)
     valid = valid0 & _shift(valid0.astype(np.uint8), t, nearest=True).astype(bool)
     valid = cv2.erode(valid.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-    b = int(round(BORDER_MM * g.px_per_mm))                  # the frame's edge shifts between looks: never a new line
+    b = int(round(border_mm * g.px_per_mm))                  # the frame's edge shifts between looks: never a new line
     valid[:b], valid[-b:], valid[:, :b], valid[:, -b:] = False, False, False, False
     change = resp_a - before.response.astype(np.float32)
     if valid.sum() < 100:
         return {"segments": [], "valid": valid, "change": change, "shift_mm": (t / g.px_per_mm).tolist(), "noise": None}
     med = float(np.median(change[valid]))
     sig = float(1.4826 * np.median(np.abs(change[valid] - med))) or 1e-9
-    old = cv2.dilate(before.lines.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    # old lines: where `before` already had a line AND `after` is not much stronger there. The same old line seen from
+    # another angle differs by well under 2x; a new line drawn over a faint old trace (a grip-test stub, 2026-11-29)
+    # is 3-10x stronger and must still count.
+    k5 = np.ones((5, 5), np.uint8)
+    before_max = cv2.dilate(before.response.astype(np.float32), k5)
+    old = cv2.dilate(before.lines.astype(np.uint8), k5).astype(bool) & (resp_a < OLD_LINE_RATIO * before_max)
     new = (change > med + k_sigma * sig) & valid & ~old     # an old line seen from another angle is not new; a move
                                                            # that retraces an old line cannot be seen at all
     new = cv2.morphologyEx(new.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)).astype(bool) & valid
@@ -486,7 +496,7 @@ def diff(before: Look, after: Look, g: ScreenGeom, k_sigma: float = 5.0, min_len
                                     round(float(np.mean(w)), 1), round(across, 2)))
     segs.sort(key=lambda s: -s.length_mm)
     return {"segments": segs, "valid": valid, "change": change, "shift_mm": (t / g.px_per_mm).round(2).tolist(),
-            "noise": sig}
+            "noise": sig, "old": old}
 
 
 def _refine_ends(resp: np.ndarray, g: ScreenGeom, axis: str, across: float, a0, a1, half_width_mm: float = 0.7,
@@ -514,16 +524,29 @@ def _refine_ends(resp: np.ndarray, g: ScreenGeom, axis: str, across: float, a0, 
     i_lo, i_hi = np.searchsorted(s, lo), np.searchsorted(s, hi) - 1
     if not above[i_lo:i_hi + 1].any():
         return a0, a1
+    gap = int(round(MAX_CROSSING_GAP_MM / step))         # step over a crossing with an older line (see find_move_line)
     j = i_lo
     while not above[j]:                                  # started past the end: walk inward first
         j += 1
-    while j > 0 and above[j - 1]:
-        j -= 1
+    while j > 0:
+        if above[j - 1]:
+            j -= 1
+            continue
+        nxt = [q for q in range(j - 2, max(-1, j - 2 - gap), -1) if above[q]]
+        if not nxt:
+            break
+        j = nxt[0]
     k = i_hi
     while not above[k]:
         k -= 1
-    while k < len(s) - 1 and above[k + 1]:
-        k += 1
+    while k < len(s) - 1:
+        if above[k + 1]:
+            k += 1
+            continue
+        nxt = [q for q in range(k + 2, min(len(s), k + 2 + gap)) if above[q]]
+        if not nxt:
+            break
+        k = nxt[0]
     def cross(i_in, i_out):                              # sub-pixel: where the profile crosses half
         if i_out < 0 or i_out >= len(s) or above[i_out]:
             return s[i_in]
@@ -645,7 +668,8 @@ def find_move_line(d: dict, g: ScreenGeom, axis: str, start_est, mm: float, sear
     that touches old lines and noise (stage 3.2, 2026-11-29)."""
     ch = d["change"]
     sig = d["noise"] or 1e-9
-    z = np.where(d["valid"], np.clip(ch / sig, 0, 20), 0).astype(np.float32)
+    ok = d["valid"] & ~d.get("old", np.zeros_like(d["valid"]))     # never on an old line (as in diff's segments)
+    z = np.where(ok, np.clip(ch / sig, 0, 20), 0).astype(np.float32)
     ai, ci = (0, 1) if axis == "x" else (1, 0)
     step = 1.0 / g.px_per_mm
     a_lo = start_est[ai] + min(0.0, mm) - search_mm
@@ -673,6 +697,20 @@ def find_move_line(d: dict, g: ScreenGeom, axis: str, start_est, mm: float, sear
                 i = j + 1
             else:
                 i += 1
+        # bridge short gaps: where the line crosses an older one, both sides are dark and the line response collapses
+        # for ~1 mm (2026-11-29: two stop lines read 2-7 mm short at crossings)
+        gap_px = int(round(MAX_CROSSING_GAP_MM / step))
+        merged = []
+        for r in runs:
+            if merged and r[0] - merged[-1][1] - 1 <= gap_px:
+                merged[-1] = (merged[-1][0], r[1])
+            else:
+                merged.append(r)
+        runs = merged
+        # the move's line starts at the pen and runs the move's way: its near end within search_mm of the estimate
+        s0 = start_est[ai]
+        runs = [(i, j) for i, j in runs
+                if (abs(along[i] - s0) <= search_mm if mm > 0 else abs(along[j] - s0) <= search_mm)]
         if not runs:
             continue
         i, j = max(runs, key=lambda r: prof[r[0]:r[1] + 1].sum())
@@ -682,11 +720,33 @@ def find_move_line(d: dict, g: ScreenGeom, axis: str, start_est, mm: float, sear
     if best is None:
         return None
     score, c, i, j, prof = best
+    # where the line runs: strength-weighted centre across it (uncapped change; the capped strips above tie, and the
+    # first, lowest one would win: ~0.5 mm low in the synthetic test)
+    pos = np.clip(ch, 0, None).astype(np.float32)
+    seg_along = along[i:j + 1]
+    offs = np.arange(c - 1.5, c + 1.5 + 1e-9, step / 2)
+    w = []
+    for o in offs:
+        x = seg_along if axis == "x" else np.full_like(seg_along, o)
+        y = np.full_like(seg_along, o) if axis == "x" else seg_along
+        cc, rr = g.mm_to_px(x, y)
+        w.append(float(np.mean(cv2.remap(pos, cc.astype(np.float32)[None], rr.astype(np.float32)[None],
+                                         cv2.INTER_LINEAR)[0])))
+    w = np.array(w)
+    keep = w >= 0.5 * w.max()
+    if keep.any() and w[keep].sum() > 0:
+        c = float(np.average(offs[keep], weights=w[keep]))
     p0, p1 = np.zeros(2), np.zeros(2)
     p0[ai], p1[ai], p0[ci], p1[ci] = along[i], along[j], c, c
-    p0, p1 = _refine_ends(np.clip(ch, 0, None), g, axis, float(c), p0, p1)
+    p0, p1 = _refine_ends(np.where(d["valid"], np.clip(ch, 0, None), 0), g, axis, float(c), p0, p1,
+                          search_mm=12.0)   # follow the line past crossings; only pixels the camera can judge
     L = float(np.hypot(*(p1 - p0)))
     if L < min_len_mm:
         return None
+    far = np.array(p1 if mm > 0 else p0, float)
+    beyond = far.copy()
+    beyond[ai] += np.sign(mm) * 1.5                          # 1.5 mm past the far end: can the camera judge it?
+    bc, br = (int(round(float(v))) for v in g.mm_to_px(*beyond))
+    seen = 0 <= br < d["valid"].shape[0] and 0 <= bc < d["valid"].shape[1] and bool(d["valid"][br, bc])
     return Segment(axis, tuple(np.round(p0, 2)), tuple(np.round(p1, 2)), round(L, 2),
-                   round(float(prof[i:j + 1].mean()), 1), round(float(c), 2))
+                   round(float(prof[i:j + 1].mean()), 1), round(float(c), 2), end_hidden=not seen)

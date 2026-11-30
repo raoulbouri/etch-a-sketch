@@ -45,12 +45,12 @@ def test_torque_stop_pins_the_axis_and_allows_only_backing_off():
     g = TravelGuard()
     g.anchor("y", 100.0, 1.5)
     g.hit_stop("y", +1.0)
-    assert g.pos["y"] == 107.0 and g.pinned["y"] == "high"
+    assert g.pos["y"] == g.p.travel_mm["y"] and g.pinned["y"] == "high"      # the top stop, wherever it is configured
     with pytest.raises(EndStopRisk, match="only moves away"):
         g.check("y", 1.0)
     g.check("y", -10.0)
     g.commit("y", -10.0)
-    assert g.pinned["y"] is None and g.pos["y"] == pytest.approx(97.0)
+    assert g.pinned["y"] is None and g.pos["y"] == pytest.approx(g.p.travel_mm["y"] - 10.0)
 
 
 def test_a_square_near_the_edge_is_refused_before_any_turn_but_fits_further_in():

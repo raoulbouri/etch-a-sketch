@@ -316,6 +316,11 @@ newest first, timestamped from the system clock).
   ruler's resolution; needs a mm ruler to call. x move drew 4.2 mm for 5 commanded (slack, no backlash compensation).
   The arm reads MANUALLY_CONTROLLED briefly after commands: snap waits for READY via the server (a `kinova` CLI call
   sets that state again).
+- End stops (verified 2026-11-29, wrist camera, hand-turned to each stop, phase0_measurements.yaml end_stops_window_mm):
+  window x 5.1..157.7, y 3.8..105.5 mm -> pen travel 152.6 x 101.7 mm (code assumes 153 x 107: y is ~5 mm SHORTER, so the
+  end-stop guard allowed moves past the top stop; APPLIED 2026-11-29 to ToyParams, GuardParams, PlanParams). window->travel offset (-5.1, -3.8) (was the
+  placeholder (-8, -8.3)). By hand, the first firm resistance came 2-3 mm before the hard stop. Line ends at a stop or
+  past a crossing read short: find_move_line now bridges <= 1.5 mm gaps and refines ends on judgeable pixels only.
 - Arm abort near the base: a re-locate view move at tool rho 0.195 m with a 34 deg wrist turn -> ACTION_ABORT
   (abort_details 3), routine ended; screen views now keep rho >= 0.20 m and <= 25 deg per move.
 - Xbox pad: input from the connected pad (thumb, stick not centring) aborts CLI moves (ACTION_ABORT after a few mm)
@@ -342,6 +347,12 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-11-29 19:52 EST | Raoul Bouri (+ Claude)
+- End-stop mapping on the green arm (cursor_locate_10, two sessions; Raoul turned the knobs, the arm only looked):
+  travel 152.6 x 101.7 mm (assumed 153 x 107), window->travel (-5.1, -3.8). Applied (Raoul's OK): ToyParams, GuardParams,
+  PlanParams, locate.py; the MuJoCo scene keeps its own 153 x 107 screen (sim_params). Pictures now plan ~4 % smaller.
+- locate: diff --hand/--stop/--border, stops summary; find_move_line bridges crossings, refines on valid pixels; 92 tests.
+
 ### 2026-11-29 18:52 EST | Raoul Bouri (+ Claude)
 - Stage 3.2 on the arm: diff (+ targeted move-line search), guarded turn with safe routing, readings + chain check;
   cursor accepted at window (41.6, 99.3), ruler (40, 101) cm-scale: 1.6-1.7 mm, inconclusive at 1.5 mm.

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
-from ..kernel import ToyKernel
+from ..kernel import ToyKernel, ToyParams
 from . import gen3
 from .toy_model import KNOB_AXES, ToyGeometry, toy_mjcf
 
@@ -99,6 +99,13 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     return spec
 
 
+def sim_params(g: ToyGeometry) -> ToyParams:
+    """ToyParams with the pen travel set to the simulated toy's screen (everything else as the real toy)."""
+    from dataclasses import replace
+    p = ToyParams()
+    return replace(p, x=replace(p.x, travel_mm=g.screen_mm[0]), y=replace(p.y, travel_mm=g.screen_mm[1]))
+
+
 class EtchScene:
     """Compiled scene plus the knob-to-kernel coupling and the live screen texture."""
 
@@ -107,7 +114,9 @@ class EtchScene:
         self.spec = build_spec(self.cfg)
         self.model = self.spec.compile()
         self.data = mujoco.MjData(self.model)
-        self.kernel = kernel or ToyKernel()
+        # the simulated toy's pen travels over ITS screen (ToyGeometry.screen_mm); ToyParams' travel is the real toy's
+        # (measured 2026-11-29), so the default kernel takes the sim's screen size to keep kernel and render consistent
+        self.kernel = kernel or ToyKernel(sim_params(self.cfg.toy))
         m = self.model
         self.arm_qadr = np.array([m.joint(j).qposadr[0] for j in gen3.JOINTS])
         self.arm_dadr = np.array([m.joint(j).dofadr[0] for j in gen3.JOINTS])

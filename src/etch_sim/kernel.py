@@ -46,8 +46,11 @@ class AxisParams:
 class ToyParams:
     # k and backlash: hand full turns 2026-11-22 (test_images/calib/20261122-140755_x, -141546_y; hardware/phase0_measurements.yaml).
     # Hand runs give only the total half backlash (x 10.6, y 8.4 deg, +-8 deg); half_dead_deg = that minus the PLACEHOLDER transition.
-    x: AxisParams = field(default_factory=lambda: AxisParams(k_mm_per_deg=0.0951, half_dead_deg=6.1, travel_mm=153.0))  # 34.2 mm/turn, rms 0.22 mm
-    y: AxisParams = field(default_factory=lambda: AxisParams(k_mm_per_deg=0.1001, half_dead_deg=3.9, travel_mm=107.0))  # 36.1 mm/turn, rms 0.77 mm
+    # travel: stop to stop, wrist camera 2026-11-29 (hand-turned to each stop; phase0_measurements.yaml end_stops_window_mm):
+    # 152.6 +- 0.7 x 101.7 +- 1.1 mm (was 153 x 107 nominal; y was ~5 mm too long, so the end-stop guard allowed moves past
+    # the top stop)
+    x: AxisParams = field(default_factory=lambda: AxisParams(k_mm_per_deg=0.0951, half_dead_deg=6.1, travel_mm=152.6))  # 34.2 mm/turn, rms 0.22 mm
+    y: AxisParams = field(default_factory=lambda: AxisParams(k_mm_per_deg=0.1001, half_dead_deg=3.9, travel_mm=101.7))  # 36.1 mm/turn, rms 0.77 mm
     line_width_mm: float = 0.6
     snap_strain_deg: float = 180.0   # PLACEHOLDER: knob rotation into an end stop before the string snaps
     # Erase proxy (PLACEHOLDER, fit to the Phase 0 shake test): while inverted,

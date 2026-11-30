@@ -19,9 +19,8 @@ Stage 3.2 (diff + guarded turn; `snap` and `turn` move the arm):
     uv run python scripts/locate.py report                                # two readings per axis within 1.5 mm (no arm)
 
 Two screen frames: the camera reports the VISIBLE window (board_model.json screen_in_board_mm, 159.8 x 113.3 mm); the
-end-stop guard works in the pen's TRAVEL (153 x 107 mm from stop to stop). travel = window + WINDOW_TO_TRAVEL_MM, an
-estimate from the 2026-11-29 rectangle (drawn from travel (37, 88), seen at window (45, 96.3)): PLACEHOLDER, +-5 mm,
-until the end stops are seen by the camera.
+end-stop guard works in the pen's TRAVEL (152.6 x 101.7 mm from stop to stop, 2026-11-29). travel = window +
+WINDOW_TO_TRAVEL_MM, measured from the end stops seen by the camera (hand-turned to each stop, 2026-11-29).
 
 Output: test_images/locate/<time>/ (git-ignored): views.json, look_XX_fN.png + .json (raw frames, arm status),
 look_XX.png (annotated), looks.json (metrics).
@@ -46,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "test_images" / "locate"
 ENV_FILE = ROOT / "hardware" / "envelopes" / "cursor_locate_10.json"
 LIVE = ROOT / "hardware" / "knob_poses_live.json"
-WINDOW_TO_TRAVEL_MM = (-8.0, -8.3)   # PLACEHOLDER (+-5 mm): see the docstring
+WINDOW_TO_TRAVEL_MM = (-5.1, -3.8)   # measured 2026-11-29: left/bottom end stops at window (5.1, 3.8) +-0.5 (stops_final.json)
 
 
 def session(new: bool = False) -> Path:
@@ -352,7 +351,7 @@ def diff_cmd(a) -> None:
     stt = load_state(s)
     model, g, board, _ = context()
     A, Bk = load_snap(s, a.before, g, board, model), load_snap(s, a.after, g, board, model)
-    d = LT.diff(A, Bk, g)
+    d = LT.diff(A, Bk, g, border_mm=a.border if a.border is not None else LT.BORDER_MM)
     print(f"diff {a.before} -> {a.after}: residual shift {d['shift_mm']} mm, {len(d['segments'])} new segment(s)")
     for i, sg in enumerate(d["segments"][:6], 1):
         print(f"  {i}: {sg.axis} {tuple(float(v) for v in sg.p0)} -> {tuple(float(v) for v in sg.p1)}  {sg.length_mm} mm  "
@@ -362,17 +361,20 @@ def diff_cmd(a) -> None:
         ax, mm = a.move.split(":")
         mm = float(mm)
         pen_w = np.array(stt["pen_travel_mm"]) - np.array(stt["window_to_travel_mm"])   # estimate, window mm
-        unc = max(stt["unc_mm"]) + 5.0                                                   # + the frame offset's +-5
+        # a turn's estimate went through the PLACEHOLDER window->travel offset (+-5); a hand move's estimate is the
+        # last accepted camera reading itself (window mm), so the offset cancels
+        unc = max(stt["unc_mm"]) + (0.0 if a.hand else 5.0)
 
         def start_of(sg):                                   # where this line would have started for the move
             return np.array(sg.p0 if mm > 0 else sg.p1, float)
         # the pen estimate is from BEFORE the turn here only if diff runs right after it; the moved-by amount is known
-        before_est = pen_w - (np.array([mm, 0.0]) if ax == "x" else np.array([0.0, mm]))
+        before_est = pen_w if a.hand else pen_w - (np.array([mm, 0.0]) if ax == "x" else np.array([0.0, mm]))
         found = LT.find_move_line(d, g, ax, before_est, mm, search_mm=unc + 3)
         cand = [found] if found is not None else []
         if found is not None:
             print(f"  targeted search: {ax} line {tuple(float(v) for v in found.p0)} -> {tuple(float(v) for v in found.p1)}, "
-                  f"{found.length_mm} mm, {found.strength_sigma} sigma")
+                  f"{found.length_mm} mm, {found.strength_sigma} sigma"
+                  + ("   FAR END HIDDEN (frame lip / edge band / glare): a lower bound" if found.end_hidden else ""))
         if not cand:
             print(f"  no {ax} line starting within {unc + 3:.0f} mm of the pen estimate {np.round(before_est, 1)} "
                   f"(glare? retraced an old line? slack?)")
@@ -390,9 +392,51 @@ def diff_cmd(a) -> None:
                   f"{LT.visible_fraction(d['valid'], g, start_w, ax, mm):.0%}")
             marks = {f"{r['axis']} reading": ((r["value"], sg.across_mm) if r["axis"] == ax else (sg.across_mm, sg.p1[1]))
                      for r in rd[:1]}
+            if a.hand:                                      # the camera now knows where the pen is: carry it forward
+                for r in rd:
+                    i = 0 if r["axis"] == "x" else 1
+                    stt["pen_travel_mm"][i] = r["value"] + stt["window_to_travel_mm"][i]
+                    stt["unc_mm"][i] = 2.0
+            if a.stop:
+                far = (sg.p1 if mm > 0 else sg.p0)[0 if ax == "x" else 1]
+                stt.setdefault("stops", {})[a.stop] = {"window_mm": float(far), "hidden": bool(sg.end_hidden),
+                                                       "sigma": sg.strength_sigma, "across_mm": sg.across_mm,
+                                                       "line": [list(map(float, sg.p0)), list(map(float, sg.p1))],
+                                                       "looks": [a.before, a.after]}
+                print(f"  stop {a.stop}: window {far:.1f} mm" + ("  (HIDDEN: at or beyond the visible edge)" if sg.end_hidden else ""))
         save_state(s, stt)
     cv2.imwrite(str(s / f"diff_{a.before}_{a.after}.png"), LT.annotate_diff(A, Bk, d, g, marks, f"{a.before} -> {a.after}"))
     print(f"  picture: {(s / f'diff_{a.before}_{a.after}.png').relative_to(ROOT)}")
+
+
+def stops(a) -> None:
+    """The end stops found so far (window mm), the pen's travel range and the window->travel offset."""
+    s = session()
+    st = load_state(s).get("stops", {})
+    if not st:
+        raise SystemExit("no stops recorded: diff --stop xmin|xmax|ymin|ymax")
+    for k, v in sorted(st.items()):
+        print(f"  {k}: window {v['window_mm']:.1f} mm, line at {v['across_mm']:.1f}, {v['sigma']} sigma"
+              + ("  HIDDEN (lower bound)" if v["hidden"] else ""))
+    out = {"stops_window_mm": st}
+    model = B.load_model()
+    w, h = LT.ScreenGeom.from_model(model).size_mm
+    for ax, lo, hi, nominal in (("x", "xmin", "xmax", 152.6), ("y", "ymin", "ymax", 101.7)):
+        if lo in st and hi in st:
+            span = st[hi]["window_mm"] - st[lo]["window_mm"]
+            hid = st[lo]["hidden"] or st[hi]["hidden"]
+            print(f"  travel {ax}: {span:.1f} mm stop to stop{' (at least: a stop is hidden)' if hid else ''}; "
+                  f"code uses {nominal:g} (2026-11-29)")
+            out[f"travel_{ax}_mm"] = round(span, 2)
+        if lo in st:
+            print(f"  window -> travel offset {ax}: {-st[lo]['window_mm']:+.1f} mm (code uses "
+                  f"{WINDOW_TO_TRAVEL_MM[0 if ax == 'x' else 1]:+.1f})")
+            out[f"window_to_travel_{ax}_mm"] = round(-st[lo]["window_mm"], 2)
+    reps = [v for k, v in st.items() if k.startswith("xmin_")]
+    if "xmin" in st and reps:
+        print(f"  repeat left stop: {', '.join(f'{r['window_mm']:.1f}' for r in reps)} vs {st['xmin']['window_mm']:.1f}")
+    (s / "stops.json").write_text(json.dumps(out, indent=1))
+    print(f"  wrote {(s / 'stops.json').relative_to(ROOT)}  (window: {w:.1f} x {h:.1f} mm)")
 
 
 def report(a) -> None:
@@ -407,6 +451,8 @@ def report(a) -> None:
               f"travel ~({tx:.1f}, {ty:.1f}) with the PLACEHOLDER frame offset")
         (s / "cursor.json").write_text(json.dumps({"window_mm": [r["x"], r["y"]], "travel_mm_estimate": [tx, ty],
                                                      "readings": stt["readings"], "t": time.time()}, indent=1))
+        stt["pen_travel_mm"], stt["unc_mm"] = [tx, ty], [2.0, 2.0]     # the camera's fix replaces the dead reckoning
+        save_state(s, stt)
     else:
         print(f"NOT accepted: {r['why']}")
 
@@ -445,12 +491,16 @@ def main() -> None:
     p = sub.add_parser("diff")
     p.add_argument("--before", required=True)
     p.add_argument("--after", required=True)
-    p.add_argument("--move", help="axis:mm of the knob move between the two looks, e.g. y:5")
+    p.add_argument("--move", help="axis:mm of the knob move between the two looks, e.g. y:5 (an upper bound with --hand)")
+    p.add_argument("--hand", action="store_true", help="the move was made by hand: the pen estimate is from BEFORE it")
+    p.add_argument("--stop", choices=["xmin", "xmax", "ymin", "ymax", "xmin_repeat"], help="this line ends at that end stop")
+    p.add_argument("--border", type=float, help="mm inside the window edge to ignore (default BORDER_MM)")
+    p = sub.add_parser("stops")
     p = sub.add_parser("report")
     p.add_argument("--tol", type=float, default=1.5)
     a = ap.parse_args()
     {"plan": plan, "sweep": sweep, "look": look, "analyse": analyse, "check": check, "replay": replay, "start": start,
-     "snap": snap, "turn": turn, "diff": diff_cmd, "report": report}[a.cmd](a)
+     "snap": snap, "turn": turn, "diff": diff_cmd, "report": report, "stops": stops}[a.cmd](a)
 
 
 if __name__ == "__main__":

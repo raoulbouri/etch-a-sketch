@@ -37,7 +37,7 @@ _DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 @dataclass
 class PlanParams:
-    screen_mm: tuple = (153.0, 107.0)  # PLACEHOLDER screen size (ToyParams travel); re-measure with a ruler
+    screen_mm: tuple = (152.6, 101.7)  # pen travel stop to stop (ToyParams), wrist camera 2026-11-29
     margin_mm: float = 8.0             # keep clear of the ~4 mm edge strip the camera cannot see, plus slack
     pitch_mm: float = 2.0              # grid spacing: the smallest step the route takes
     tol_mm: float | None = None        # staircase coarsening tolerance; None -> 1.5 * pitch (below 1 pitch it does nothing)

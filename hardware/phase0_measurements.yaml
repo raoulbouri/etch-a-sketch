@@ -48,6 +48,12 @@ markers:                           # ArUco 4x4_50 stuck on the toy frame, seen f
     height: 114.0
     glass_thickness_max: 5.0       # Raoul's bound, not measured
   drawing_depth_below_markers_mm: 10.0   # fitted, wrist camera stage 3.1 (4 views of a drawn rectangle agree to 0.26 mm)
+  end_stops_window_mm:             # wrist camera 2026-11-29, hand-turned to each stop (test_images/locate/20261129-191855)
+    x_min: 5.1                     # +-0.5 (line positions; line ENDS at a stop read ~2 mm short: faint end, crossings)
+    x_max: 157.7                   # +-0.5
+    y_min: 3.8                     # +-0.4 (close to the frame lip)
+    y_max: 105.5                   # +-1.0 (first resistance came 2-3 mm before the hard stop on the first try)
+  pen_travel_mm: [152.6, 101.7]    # stop to stop; the code assumed 153 x 107 (kernel ToyParams, PLACEHOLDER)
   test_rectangle_gaps_mm:          # ruler, Raoul 2026-11-29: drawn rectangle to the screen edges (L, R, T, B)
     left: 45.0                     # -> rectangle 83 x 67 mm; camera measured 81.8 x 66.3
     right: 33.0

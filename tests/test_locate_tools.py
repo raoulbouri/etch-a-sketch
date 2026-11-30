@@ -191,3 +191,33 @@ def test_a_move_retires_the_old_readings_of_its_axis_and_chains():
     far = LT.Segment("x", (35.0, 99.5), (40.0, 99.5), 5.0, 17.0, 99.5)          # starts 5.6 mm from where x was
     assert not LT.add_move_readings(bad, LT.readings_from_move(far, "x", -5.0, "a1->a2"))["ok"]
     assert not LT.accept_cursor(bad)["ok"]
+
+
+def test_stop_line_end_is_measured_or_flagged_hidden_at_the_edge():
+    """End-stop mapping by hand: a long move of unknown length (an upper bound, -60 mm). A line that stops on the
+    screen gives the stop; a line that runs into the frame only gives a lower bound (end_hidden)."""
+    before = _look(render(oblique_camera(25.0, 200.0)))
+    start = (25.0, 72.0)
+    for end_x, hidden in ((12.0, False), (-3.0, True)):                    # -3: past the window's left edge (x = 0)
+        after = _look(render(oblique_camera(30.0, 330.0), [(start, (end_x, start[1]))]))
+        d = LT.diff(before, after, G, border_mm=1.5)
+        s = LT.find_move_line(d, G, "x", start, -60.0, search_mm=5.0)
+        assert s is not None and abs(s.across_mm - 72.0) < 0.5
+        assert s.end_hidden == hidden, (end_x, s)
+        if not hidden:
+            assert abs(s.p0[0] - end_x) < 1.0                              # the stop, within the line's round cap
+        else:
+            assert s.p0[0] < 4.0                                           # runs to the edge band
+
+
+def test_move_line_is_followed_past_a_crossing():
+    """2026-11-29: stop lines that crossed an older line read 2-7 mm short (the line response collapses for ~1 mm at a
+    crossing). The targeted search bridges such a gap and follows the line to its real end."""
+    old = ((5.0, 20.0), (60.0, 20.0))                                    # an older horizontal line
+    before = _look(render(oblique_camera(25.0, 200.0), [old]))
+    new = ((30.0, 8.0), (30.0, 35.0))                                     # a move up that crosses it at y = 20
+    after = _look(render(oblique_camera(30.0, 330.0), [old, new]))
+    d = LT.diff(before, after, G, border_mm=1.5)
+    s = LT.find_move_line(d, G, "y", (30.0, 8.0), 60.0, search_mm=5.0)
+    assert s is not None and abs(s.across_mm - 30.0) < 0.5
+    assert abs(s.p1[1] - 35.0) < 1.0, s                                    # past the crossing, to the real end
