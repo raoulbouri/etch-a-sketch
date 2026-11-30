@@ -312,3 +312,21 @@ def test_drawer_stops_on_a_missed_knob_without_turning(rig):
     with pytest.raises(GraspFailed, match="not gripped"):
         OpenLoopDrawer(b, Calib()).draw(square(10.0))
     assert not [c for c in srv.calls if c["cmd"] == "rotate"]   # no knob turn was sent
+
+
+def test_relative_light_grip_eases_back_from_the_stall(rig):
+    """2026-11-29: a fixed light grip (0.610) sat ~2 mm wider than the knob and the knobs did not turn. light_ease
+    eases back from this grasp's own stall point instead, and wins over a fixed "light"."""
+    srv, client = rig
+    poses = json.loads(json.dumps(POSES))
+    poses["gripper"]["light"] = 0.50
+    poses["gripper"]["light_ease"] = 0.004
+    b = RealBackend(client, poses)
+    assert b.grasp_knob("x")
+    closes = [c["position"] for c in srv.calls if c["cmd"] == "gripper"]
+    stall = b.log[-1]["stall"]
+    assert closes[-2] == 1.0 and closes[-1] == pytest.approx(stall - 0.004)
+    srv.knob_present = False                                  # a miss is still a miss
+    b.release()
+    assert not RealBackend(client, poses).grasp_knob("y")
+

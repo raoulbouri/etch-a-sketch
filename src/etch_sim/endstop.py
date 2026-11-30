@@ -39,7 +39,8 @@ class EndStopRisk(RuntimeError):
 
 @dataclass
 class GuardParams:
-    travel_mm: dict = field(default_factory=lambda: {"x": 153.0, "y": 107.0})   # drawable area (kernel.ToyParams)
+    travel_mm: dict = field(default_factory=lambda: {"x": 152.6, "y": 101.7})   # pen travel stop to stop (kernel.ToyParams,
+                                                                                # wrist camera 2026-11-29)
     margin_mm: float = 5.0             # keep this far from an edge even in the worst case
     k_rel_err: float = 0.02            # mm-per-degree uncertainty: hand calibration ~1 %, doubled
     backlash_mm: float = 1.0           # extra uncertainty per direction change (backlash compensation residual)

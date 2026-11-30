@@ -230,6 +230,107 @@ z 0.20 m that lies inside both envelopes, then `etch_draw_workspace_10` with kno
 eye; shaking does not move it. Green arm, 2026-11-24: a 60 mm spiral after a 4 cm / 13 deg shake drew all 24 lines in
 10.5 min (306 commands, no refusals, peak joint-6 torque 0.64 Nm against the 0.70 Nm backstop).
 
+### Find the cursor with the wrist camera (green arm)
+
+The wrist camera finds where the pen is. It photographs the screen, the knobs make short lines, and the camera measures
+them. All motion goes through the aims-kinova motion server with `hardware/envelopes/cursor_locate_10.json` (tilted
+camera views only above z 0.188 m; grasps and turns upright below it). That needs aims-kinova with `low_zone_z_m`
+([raoulbouri/aims-kinova#5](https://github.com/raoulbouri/aims-kinova/pull/5), merged into `etch-bounded-routine`). Re-locate the board first
+(`relocate.py auto`). Only `sweep`, `look`, `snap` and `turn` move the arm.
+
+```bash
+uv run python scripts/locate.py plan                                  # screen views for the last re-locate (no motion)
+uv run python scripts/locate.py start --pen-window 45,96 --unc 6      # new session: pen estimate in window mm
+uv run python scripts/locate.py snap --view 3 --tag b0                # look (pick the view with least glare)
+uv run python scripts/locate.py turn --axis y --mm 5                  # guarded knob move, safe route there and back
+uv run python scripts/locate.py snap --view 3 --tag a1
+uv run python scripts/locate.py diff --before b0 --after a1 --move y:5   # the new line -> cursor readings
+# then the same for the other knob: turn --axis x --mm -5, snap --tag a2, diff --before a1 --after a2 --move x:-5
+uv run python scripts/locate.py report                                # accepted: two readings per axis within 1.5 mm
+```
+
+- **Two screen frames.** The camera reports the visible window (`board_model.json` `screen_in_board_mm`,
+  159.8 x 113.3 mm, at the drawing plane 10 mm below the markers). The end-stop guard and the planner use the pen's
+  travel (152.6 x 101.7 mm from stop to stop). travel = window + (-5.1, -3.8) mm (measured end stops, 2026-11-29).
+- **Results so far (2026-11-29):**
+  - The `look` pipeline puts a drawn rectangle's size within 1.2 mm of a ruler.
+  - Two 5 mm moves fixed the cursor with readings agreeing to 0.3-0.4 mm. A cm-scale ruler differed by 1.6-1.7 mm:
+    re-check with a mm ruler.
+  - Glare is lowest from about 30 deg tilt on the near side.
+- **Arm notes:**
+  - The arm reads `SERVOING_MANUALLY_CONTROLLED` for a moment after commands; `snap` waits for READY through the
+    server. A `kinova` CLI call sets that state again.
+  - Keep views at least 0.20 m from the base axis: an arm abort happened at 0.195 m.
+- **Diff rules:**
+  - Line positions are more reliable than line ends. An end at a stop, or where the line crosses an older line,
+    reads short. The diff bridges gaps of up to 1.5 mm.
+
+## Open work (handoff, 2026-11-29)
+
+State of the branches and PRs:
+
+| Repo | Branch / PR | State |
+|---|---|---|
+| etch-sim | `dev` | PRs #1-#5 merged (re-locate, drawing with end-stop protection, Harish's camera client, Andrew's planner) |
+| etch-sim | `cursor-locate-agent` (draft PR into `dev`) | on top of `dev`: picture demo + stall-relative grip, cursor locate stages 3.1-3.2, end-stop mapping and the measured pen travel, this plan |
+| etch-sim | [#6](https://github.com/raoulbouri/etch-a-sketch/pull/6) `cursor-locate-envelope` | open: the proposed `cursor_locate_10` envelope (also contained in `cursor-locate-agent`) |
+| aims-kinova | [#5](https://github.com/raoulbouri/aims-kinova/pull/5) `envelope-tilt-by-height` -> `etch-bounded-routine` | merged 2026-11-29: envelope height zone, needed by `cursor_locate_10`; 44 offline tests, and the live sessions (3.1, 3.2, end stops) had no refusals from it |
+| both | `main` | behind: etch-sim via `scripts/promote_main.sh`; aims-kinova `main` has only the first commit |
+
+The tasks are in a suggested order. Each says where to start and when it is done. Arm work follows CLAUDE.md rules 4
+and 9 and aims-kinova's CLAUDE.md: every envelope is approved by a person at server start, and nothing retries after a
+refusal.
+
+1. **Merge the open PRs.**
+   - aims-kinova #5 is merged. Merge etch-sim #6 (or close it: `cursor-locate-agent` contains it), then the
+     `cursor-locate-agent` PR into `dev`.
+   - Then run `promote_main.sh`.
+   - *Done when:* `dev` has `scripts/locate.py` and all tests pass (`uv run pytest -q`, 92 on 2026-11-29).
+2. **Keep the pen's last known position across runs.**
+   - After every drawing (`draw_shapes.py`), every accepted `locate.py report` and every hand note, write
+     `hardware/pen_state.json` with the window mm, the uncertainty, the time and the source.
+   - Read it in `locate.py start`, `draw_shapes.py` and `demo.py` instead of `--start` by eye.
+   - Shaking does not move the pen; any knob turn by hand makes the state unknown.
+   - *Done when:* a demo can run twice in a row with no `--start`.
+3. **Drive the pen to a drawing's start, then draw (`demo.py`).** After the re-locate: locate the cursor (2 moves),
+   plan the picture from the located pen, then draw. Two variants:
+   - **(b) quick:** `plan_route(..., pen_mm=cursor)` makes the line from the cursor part of the drawing.
+   - **(a) clean:** drive to the start with guarded moves, prompt "shake the board and put it back" (the robot shake
+     comes later), re-locate, then draw.
+   - Remember the picture now fits 152.6 x 101.7 mm (about 4 % smaller than before).
+   - *Done when:* a recorded demo needs no `--start` and the drawing starts within 1.5 mm of where it should.
+4. **Agent loop (cursor locate by Claude).**
+   - Tools from `real/locate_tools.py` + `scripts/locate.py`: `look`, `turn_knob` (guarded, at most 10 mm), `diff`,
+     `report_cursor` (accept only with `accept_cursor`), `ask_human`.
+   - Model `claude-opus-5-5` with images, Messages API run locally. API key in the untracked `.env`.
+   - Hard caps: 25 tool calls, 10 min, 40 mm of knob travel per axis.
+   - Log every call and image to `test_images/locate/<time>/`.
+   - The agent never talks to the motion server except through these tools.
+   - Test on the arm first in the cases that already work by hand (mid-screen, near an edge), then a corner and
+     after a manual shake.
+   - Compare with the scripted two-move locate: success, error against a mm ruler, time and tool calls.
+   - *Done when:* 4 of 4 cases are accepted, each within 1.5 mm of a mm ruler.
+5. **Probe mode (optional, a safety net).** Knob moves when the pen's position is unknown, in small slow steps with
+   wrist torque logged and a camera check after.
+   - The motion server already returns `peak_torque_nm`; `RealBackend.rotate` does not log it yet.
+   - A separate, approved test can measure what an end stop feels like: from the known top stop, 5 deg steps, under
+     a 0.5 Nm envelope.
+   - By hand, the first firm resistance comes 2-3 mm before the hard stop.
+6. **Erase.**
+   - The robot flip-and-shake from the original plan (`interface.erase`), then re-locate.
+   - Until then, a "please shake the board" prompt (UI or terminal).
+7. **Image to drawing.** A vector line extractor (straight segments and diagonals as chosen staircases, SVG input),
+   then a planner cost based on measured robot time: about 4 s per knob switch, the slack per reversal, and the slow
+   zone near the edges.
+8. **Upload page.** Upload a PNG/SVG or sketch, preview the route over the screen with time and switch count and the
+   end-stop guard's verdict, then hand the plan to `demo.py`. The envelope approval stays in the terminal.
+9. **Loose ends.**
+   - Re-measure the cursor with a mm ruler (task 4 needs it).
+   - The wrist camera calibration is still PROVISIONAL (`hardware/wrist_camera_calib.json`).
+   - The knobs stall at ~0.70 now (0.63 on 2026-11-24): check after a gripper power cycle.
+   - The rectangle drew 81.8 x 66.3 for 80 x 68 commanded (x +2 %, y -2.5 %): re-fit mm per degree from camera-measured
+     lines.
+
 ## Code layout
 
 | Module | What it does |
@@ -252,6 +353,7 @@ eye; shaking does not move it. Green arm, 2026-11-24: a 60 mm spiral after a 4 c
 | `real/view_run.py` | Visit views through the motion server and save frame + arm status |
 | `endstop.py` | End-stop guard (pen position + uncertainty, refuses risky moves) and GuardedDrawer (slow 15 deg steps near edges) |
 | `real/board_model.py` | Toy marker layout, board pose fits, knob grasps relative to the board (learned from hand corrections) |
+| `real/locate_tools.py` | Cursor locate with the wrist camera: screen looks placed by the markers, glare and line maps, diff of two looks, targeted move-line search, cursor readings and acceptance, safe routes for the envelope's height zone |
 
 `hardware/` holds the measurements, the taught knob poses (`taught_poses.json`) and the arm readings they came from
 (`arm_readings/`), the scene camera's screen corners, photos of real-arm drawings (`draw_runs/`; run logs stay local),
@@ -268,6 +370,7 @@ measured on the arm but the planner and toy backend still use their placeholders
 ## Branches
 
 `main` is the stable branch. Development happens on `dev`, and `scripts/promote_main.sh` brings `main` up to date.
+Work in progress lives on feature branches off `dev` (see "Open work" above for the current ones).
 
 ## Vendored models
 

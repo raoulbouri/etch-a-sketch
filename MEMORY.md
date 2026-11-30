@@ -276,11 +276,53 @@ newest first, timestamped from the system clock).
 - Session 2026-11-24 ~22:10-22:40 (green arm): (1) re-locate twice more, board unchanged -> repeatability 0.3-0.9 mm, knobs
   0.4-1.3 mm. (2) Light grip: target 0.610 (stops 0.606), 0.620, 0.627 ALL turned both knobs +-15 deg at 5 deg/s (Raoul
   watched the pen); J6 torque identical at every level (+0.35/-0.11 Nm), so torque cannot tell slip from turn. 0.610 is
-  the drawing grip (gripper.light in taught_poses.json); the slip point is below 0.606, not yet found. (3) Guarded 10 mm
+  the drawing grip (gripper.light in taught_poses.json); the slip point is below 0.606, not yet found.
+  SUPERSEDED 2026-11-29: see the relative light grip fact below. (3) Guarded 10 mm
   test line on the left knob with the light grip, under etch_draw_workspace_10 with the 0.7 Nm backstop: 55 commands,
   no refusals, backstop never tripped. (4) C4 (pen from wrist frames) BLOCKED: rectified screens are 35-94 % saturated
   (wrist camera auto exposure on the light screen + glare); the new line is not in the images. Next: read the vision
   module's exposure options (read-only) and try fixed lower exposure / glare-free view angles, or use the D435.
+- Relative light grip (verified 2026-11-29, green arm): the knobs now stall at 0.699-0.703 (was ~0.63 on 2026-11-24;
+  narrower grasp spot or gripper read-out shift, unknown), so the fixed light grip 0.610 sat ~9 mm wide and the knobs
+  did not turn (rectangle demo drew nothing). Now gripper.light_ease = 0.010: ease back from THIS grasp's stall (settles
+  ~0.690); ease 0, 0.010 and 0.015 (settles 0.686) all turned both knobs +-45 deg (Raoul watched the pen). Finger gap
+  ~ 85 - 100 x position mm (estimate from the 85 mm stroke and the 22 mm knob). aims-kinova's gripper call returns
+  REACHED within 0.01 of the target, so an ease < 0.01 reads as no change: RealBackend logs the settled position.
+- Wrist pen sensing, offline re-check 2026-11-29 of the 2026-11-24 frames (before/after the 10 mm test line, views 0 and 4,
+  same poses within 2.5 mm): the new line IS faintly visible; screen saturation 23-39 %, glare region moves with the view.
+  Brightness-normalised, aligned diff finds part of it (3 of 10 mm, ~11 sigma) in view 4; in view 0 it lies in glare.
+  Drawing plane is ~11-12 mm below the marker surface (fit: two views agree in x at 11-12 mm, 1.3 mm left in y) PLACEHOLDER
+  until measured with a ruler. CORRECTION (same day, later): that two-view fit is unreliable (its match score was flat,
+  0.70-0.73 at every depth: it matched glare/frame edges, not the drawing), so the depth is unknown until the ruler.
+  Placing each frame by its own markers (PnP, 3-4 markers, 1.6-3.0 px) instead of the arm pose + provisional mount:
+  views 3 and 4 then agree on the old L within ~1 mm; view 0 (61 % glare) still differs ~14 mm, unexplained.
+  Kortex docs: colour sensor exposure/gain/auto-exposure NOT settable (depth only); colour has
+  brightness/contrast/saturation -4..4, and option values persist across reboots (shared arm: record and restore).
+  Screen views inside relocate_workspace_10 (tool rho <= 0.25 m) are 0.34-0.40 m away: ~3.2-3.8 px/mm, no closer.
+- Wrist `look` (stage 3.1, verified 2026-11-29, green arm, src/etch_sim/real/locate_tools.py, scripts/locate.py): 6-view
+  sweep inside cursor_locate_10 (no refusals); the drawn rectangle is clear in 5 of 6 views, glare 11-46 % (best views:
+  tilt 30-32 deg, 11-12 %). Frames placed by the board's own markers (PnP 1.5-1.9 px) when >= 2 are seen, else the arm
+  pose (view 5: within ~1.5 mm). Drawing depth fitted = 10 mm below the marker surface (rectangle sides agree across 4
+  views to 0.26 mm rms, flat 9-11 mm). Rectangle measured 81.8 x 66.3 mm (commanded 80 x 68: x +2 %, y -2.5 %).
+  Screen window (board_model.json screen_in_board_mm) re-set 2026-11-29 from the camera rectangle + Raoul's ruler gaps
+  (L 45, R 33, T 17, B 30 mm): 159.8 x 113.3 mm at the drawing plane (ruler 161 x 114); the 2026-11-24 window (152.5 x
+  103.3) was fitted at the marker surface. Independent check: rectangle 81.8 x 66.3 (camera) vs 83 x 67 (ruler).
+  Raoul's first corner reading (38, 23.5) disagrees with the gaps by ~7 mm (other edge?); the gaps are self-consistent.
+- Cursor locate 3.2 (verified 2026-11-29, green arm, cursor_locate_10, 52 commands, no refusals): guarded y +5 then
+  x -5 from the rectangle's TL corner, each seen by before/after looks (view 3, 12 % glare, 4 markers). Targeted search
+  (find_move_line) found both lines (14-17 sigma); generic segmentation missed the faint y line. Accepted cursor window
+  (41.6, 99.3) mm: y readings 99.1/99.5, x line start matched the previous x by 0.3 mm. Raoul's ruler (cm scale, no mm):
+  (40, 101) from left/bottom, 13 from top -> 1.6 / 1.7 mm (0.7-1.0 mm via the top edge): at the 1.5 mm mark, within the
+  ruler's resolution; needs a mm ruler to call. x move drew 4.2 mm for 5 commanded (slack, no backlash compensation).
+  The arm reads MANUALLY_CONTROLLED briefly after commands: snap waits for READY via the server (a `kinova` CLI call
+  sets that state again).
+- End stops (verified 2026-11-29, wrist camera, hand-turned to each stop, phase0_measurements.yaml end_stops_window_mm):
+  window x 5.1..157.7, y 3.8..105.5 mm -> pen travel 152.6 x 101.7 mm (code assumes 153 x 107: y is ~5 mm SHORTER, so the
+  end-stop guard allowed moves past the top stop; APPLIED 2026-11-29 to ToyParams, GuardParams, PlanParams). window->travel offset (-5.1, -3.8) (was the
+  placeholder (-8, -8.3)). By hand, the first firm resistance came 2-3 mm before the hard stop. Line ends at a stop or
+  past a crossing read short: find_move_line now bridges <= 1.5 mm gaps and refines ends on judgeable pixels only.
+- Arm abort near the base: a re-locate view move at tool rho 0.195 m with a 34 deg wrist turn -> ACTION_ABORT
+  (abort_details 3), routine ended; screen views now keep rho >= 0.20 m and <= 25 deg per move.
 - Xbox pad: input from the connected pad (thumb, stick not centring) aborts CLI moves (ACTION_ABORT after a few mm)
   and drifted the arm 7-18 mm between commands. Unplug the pad's USB during scripted sessions. The arm reads
   "SERVOING_MANUALLY_CONTROLLED" after any CLI command even with the pad unplugged: that state alone is harmless.
@@ -305,6 +347,46 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-11-29 20:07 EST | Raoul Bouri (+ Claude)
+- Handoff: README "Find the cursor with the wrist camera" + "Open work (handoff, 2026-11-29)" (branch/PR state and
+  9 tasks: merge PRs, pen state across runs, drive-to-start in demo.py, agent loop, optional probe, erase, image->drawing,
+  upload page, loose ends). Probe mode deferred (optional); next owner picks up from the README.
+
+### 2026-11-29 19:52 EST | Raoul Bouri (+ Claude)
+- End-stop mapping on the green arm (cursor_locate_10, two sessions; Raoul turned the knobs, the arm only looked):
+  travel 152.6 x 101.7 mm (assumed 153 x 107), window->travel (-5.1, -3.8). Applied (Raoul's OK): ToyParams, GuardParams,
+  PlanParams, locate.py; the MuJoCo scene keeps its own 153 x 107 screen (sim_params). Pictures now plan ~4 % smaller.
+- locate: diff --hand/--stop/--border, stops summary; find_move_line bridges crossings, refines on valid pixels; 92 tests.
+
+### 2026-11-29 18:52 EST | Raoul Bouri (+ Claude)
+- Stage 3.2 on the arm: diff (+ targeted move-line search), guarded turn with safe routing, readings + chain check;
+  cursor accepted at window (41.6, 99.3), ruler (40, 101) cm-scale: 1.6-1.7 mm, inconclusive at 1.5 mm.
+- Screen window re-set from ruler gaps (159.8 x 113.3 at the drawing plane); drawing depth 10 mm; 90 tests pass.
+- Next: commit; 3.4 probe mode; end stops seen by the camera (hand-turned) to pin window -> travel.
+
+### 2026-11-29 17:24 EST | Raoul Bouri (+ Claude)
+- Stage 3.1 (look) built and run: locate_tools.py + scripts/locate.py; 6-view sweep under cursor_locate_10 (first live use
+  of the aims-kinova low zone, no refusals). Depth fitted 10 mm; rectangle 81.8 x 66.3 mm; marker-placed frames.
+- First session ended by an arm abort near the base during re-locate (rho 0.195, 34 deg turn): views now rho >= 0.20.
+- Next: Raoul's gaps rectangle-to-screen-edges to pin the screen origin, then 3.2 (diff + guarded turn).
+
+### 2026-11-29 16:37 EST | Raoul Bouri (+ Claude)
+- Rectangle demo (picture 80 x 68 mm, --margin 20, pen start 34,85) drew nothing: fixed light grip 0.610 ~9 mm wider
+  than the knob (stall now ~0.70). Fix: gripper.light_ease 0.010 (stall-relative); grip test eases 0-0.015 all turned.
+- demo.py: picture support, and it now asks for yes itself and starts the server with --yes (the piped server had no TTY
+  and refused). draw_shapes.py --margin. Arm moved into the re-locate box by an approved joint move (0,0,-125,0,-55,90).
+- Rerun with light_ease 0.010 FINISHED (hardware/draw_runs/20261129-164810_picture.json): re-locate rms 3.4 px, 6 grasps all
+  held (stall 0.703-0.707, settled 0.690-0.694), 98 knob commands, 4.9 min drawing; Raoul recorded it.
+
+### 2026-11-29 15:53 EST | Raoul Bouri (+ Claude)
+- Design discussion: cursor locate = one short x move + one y move, wrist-camera before/after diff (D435 fallback).
+- Offline check of 2026-11-24 frames: the line is visible but weak; drawing plane ~11-12 mm below markers (PLACEHOLDER).
+- Kortex colour exposure cannot be locked (docs); plan software normalisation + frame averaging + glare-avoiding pose.
+- Decided: an LLM agent (claude-opus-5-5) locates the cursor with tools look / turn_knob (guarded or 15-deg probe) / diff /
+  report_cursor (two measurements within 1.5 mm) / ask_human; hardware tests directly, no sim hard cases.
+- Envelope: aims-kinova PR #5 adds low_zone_z_m (tilt 38 deg only above z 0.188, 5 deg below, upright rotations);
+  hardware/envelopes/cursor_locate_10.json PROPOSED (union of the relocate and draw boxes), not yet approved or run.
+
 ### 2026-11-24 23:26 EST | Raoul Bouri (+ Claude)
 - scripts/demo.py: checks -> re-locate (relocate_workspace_10, operator types yes) -> handover pose -> draw
   (etch_draw_workspace_10 at KINOVA_ROTATE_MAX_DPS=30, operator types yes) -> park at z 0.20. The two envelopes did not

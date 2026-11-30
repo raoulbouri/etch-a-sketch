@@ -132,6 +132,10 @@ class RealBackend:
         # light grip: close only to this position (near the knob's contact point) instead of squeezing to 'closed', so
         # the fingers can slip before the string is loaded. Kortex has no grip-force mode (GRIPPER_FORCE not implemented).
         self.grip_target: float | None = self.poses.get("gripper", {}).get("light")
+        # relative light grip (preferred over "light"): ease back from wherever the fingers stalled on THIS grasp by this
+        # much, so they stay on the knob. A fixed "light" of 0.610 was ~2 mm wider than the knob on 2026-11-29 (stall
+        # ~0.63, ~1 mm of finger gap per 0.01) and the knobs did not turn.
+        self.grip_ease: float | None = self.poses.get("gripper", {}).get("light_ease")
 
     @property
     def clock_s(self) -> float:
@@ -163,10 +167,22 @@ class RealBackend:
         # (2026-11-24 a spiral run went on after missing a knob the toy had been shaken away from).
         r = self.c.call("gripper", position=grip["closed"])
         held = "STALLED" in r.get("event", "") and grip["held_min"] <= r["position"] <= grip["held_max"]
-        if held and self.grip_target is not None and self.grip_target < r["position"]:
+        stall = r.get("position")
+        target = None
+        if held and self.grip_ease is not None:
+            target = stall - self.grip_ease
+        elif held and self.grip_target is not None:
+            target = self.grip_target
+        settled = None
+        if target is not None and target < stall:
             # then ease off to the light grip, so the fingers can slip before the string is loaded
-            r = self.c.call("gripper", position=self.grip_target)
-        self.log.append({"t": self.clock_s, "skill": "grasp_knob", "axis": axis, "held": held, "gripper": r.get("position")})
+            r = self.c.call("gripper", position=target)
+            # aims-kinova's gripper call returns "reached" as soon as it is within 0.01 of the target, which a small ease
+            # always is (2026-11-29): read where the fingers actually settled a moment later, for the log
+            time.sleep(0.4)
+            settled = self.c.call("status")["state"].get("gripper")
+        self.log.append({"t": self.clock_s, "skill": "grasp_knob", "axis": axis, "held": held, "stall": stall,
+                         "gripper": r.get("position"), "settled": settled})
         self._last_axis = axis
         self.n_switches += int(switching)
         if not held:                                     # fingers closed on nothing, or on the wrong thing
