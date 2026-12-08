@@ -480,16 +480,20 @@ def plan_route(image, params: PlanParams | None = None, pen_mm: tuple[float, flo
 
 def plan_for_budget(image, budget_s: float, params: PlanParams | None = None,
                     pen_mm: tuple[float, float] | None = None,
-                    tols_mm=(0.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0)) -> Route:
+                    tols_mm=(0.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0),
+                    max_tol_mm: float | None = None) -> Route:
     """Smallest staircase tolerance whose estimated time fits budget_s, at params.pitch_mm.
 
     Raising the tolerance cuts knob switches far more than coarsening the grid for the same error
     (circle, 2 mm pitch: tol 0 -> 109 switches, tol 3 mm -> 36 at 1.2 mm error; 4 mm pitch, tol 0 -> 51).
-    If nothing fits, returns the coarsest plan; check route.stats["est_time_s"].
+    max_tol_mm: never coarsen past this (photos: past ~3 mm a picture turns into unrecognisable boxes, so it is better
+    to draw less of it, see outline.plan_photo). None keeps the full list.
+    If nothing fits, returns the coarsest plan tried; check route.stats["est_time_s"].
     """
     p = params or PlanParams()
+    tols = [t for t in tols_mm if max_tol_mm is None or t <= max_tol_mm] or [min(tols_mm)]
     route = None
-    for tol in tols_mm:
+    for tol in tols:
         route = plan_route(image, PlanParams(**{**p.__dict__, "tol_mm": tol}), pen_mm)
         if route.stats["est_time_s"] <= budget_s:
             return route
