@@ -265,6 +265,55 @@ uv run python scripts/locate.py report                                # accepted
   - Line positions are more reliable than line ends. An end at a stop, or where the line crosses an older line,
     reads short. The diff bridges gaps of up to 1.5 mm.
 
+## Photos: segmentation
+
+Any photo can be drawn: a segmentation model finds the subject, its outline is made rectilinear (the toy draws only
+horizontal and vertical lines), straight edges on the subject are added longest first, and the S3 planner turns the
+result into one knob route. Andrew's branch `andrew/segment`, 2026-12-07.
+
+| Step | Where | What |
+|---|---|---|
+| segment | `scripts/segment.py` (own Python env) | SAM 3 with a text prompt ("building", "box"), or ISNet (no prompt) -> `out/segment/<photo>_mask.png` + `_seg.json` |
+| outline | `outline.outline_from_mask` | smooth the mask, keep large parts, trace, snap near-H/V edges onto the axes, drop lines on the photo border |
+| lines | `outline.straight_segments` | Canny + Hough, near-H/V only, snapped; broken pieces and both edges of a stroke merged; corners closed |
+| choose | `outline.plan_photo` | `auto`: outline + straight lines on the subject when the mask has one, else the photo's straight lines |
+| plan | `planner.plan_for_budget(max_tol_mm=3)` | as many lines as fit the budget; never coarser than 3 mm (past that a picture turns into boxes) |
+
+A mask is a subject (not a close-up) when it covers at most 85 % of the photo and at most 60 % of its outline lies
+along the photo's frame (SAM 3: building.jpg 65 % coverage, 45 % on the frame -> subject; box.png 94 %, 90 % -> close-up).
+
+SAM 3 setup, Linux with an NVIDIA GPU (RTX 5070 Laptop, 8 GB: 3.3 GB loaded, peak 3.9 GB, ~0.3 s per image after a
+24 s load). Kept out of etch-sim's `uv.lock`: CUDA PyTorch from its own index and a 3.5 GB checkpoint would break
+`uv sync` on macOS. Request access to `facebook/sam3` on Hugging Face first (a fine-grained token needs "read access
+to public gated repos").
+
+```bash
+unset PYTHONPATH                                   # ROS Humble's Python 3.10 path breaks pytest and mixes packages
+mkdir -p ~/sam3-test && cd ~/sam3-test && uv venv -p 3.12 .venv && source .venv/bin/activate
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # Blackwell needs CUDA 12.8+
+git clone https://github.com/facebookresearch/sam3.git sam3-repo                     # not "sam3": it would shadow the package
+uv pip install -e ./sam3-repo huggingface_hub einops timm ftfy regex iopath psutil pycocotools
+hf auth login && deactivate
+```
+
+Run (from this folder; inference runs under bfloat16 autocast, which SAM 3 needs):
+
+```bash
+~/sam3-test/.venv/bin/python scripts/segment.py photo.jpg --prompt "building"      # --pick all: every match
+uv run python scripts/s3_demo.py --photo photo.jpg --mask out/segment/photo_mask.png --budget 1500   # toy kernel
+uv run python scripts/draw_shapes.py picture --photo photo.jpg --mask out/segment/photo_mask.png --start 76,50 --margin 30 --plan
+```
+
+Each run writes `out/photo/<photo>_panel.png` (photo | mask | lines | route). Without `--mask` the photo's straight
+lines are drawn. Results 2026-12-07 (1500 s budget, plan only): home.jpg 12.3 min, 0.5 mm picture->route;
+building.jpg 22.9 min, 1.2 mm; chessboard (no mask) 16.5 min, 0.5 mm; toy kernel drew home.jpg within 0.12 mm of
+its plan.
+
+On the arm: `--photo` defaults to a 1200 s budget (draw_shapes refuses more than 80 % of the 30 min routine). The
+open-loop end-stop guard refuses full-screen photos (pen uncertainty reaches +-15-19 mm by the end): they passed at
+`--margin` 20-35 mm. Re-anchoring the guard from the wrist-camera cursor locate during a drawing would lift this.
+Not yet drawn on the arm.
+
 ## Open work (handoff, 2026-11-29)
 
 State of the branches and PRs:
@@ -342,6 +391,7 @@ refusal.
 | `perception.py` | ArUco board localisation, rectification, line mask and pen tracking (simulation) |
 | `sketch_extract.py` | Line extraction for real camera images |
 | `planner.py` | Image to one continuous knob route: grid, joined pieces, retrace, straight-first Euler path, time budget |
+| `outline.py` | Photo to planner lines: rectilinear subject outline from a mask, merged straight edges, mode choice and budget fill (`plan_photo`) |
 | `turn_measure.py` | Full-turn calibration plan and fit; line-end helpers |
 | `run_tracker.py` | Pen tracking over a whole run (real camera): ignores lines from before the run, lines that later disappear, and lines where the pen cannot be |
 | `mj/` | 6-DoF Gen3 generated from Kinova's xacro, toy model, scene, IK, MuJoCo skills backend |

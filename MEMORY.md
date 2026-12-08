@@ -201,6 +201,16 @@ newest first, timestamped from the system clock).
 - Known cost: connectors join mid-line (T-junctions), so pieces force retrace (3 pieces: 200 mm). Joining at loose
   ends would cut it. Route->picture includes connector ink, so it is reported, not checked.
 
+### Photo pipeline (`src/etch_sim/outline.py`, `scripts/segment.py`, branch andrew/segment) (verified 2026-12-07, Andrew)
+- SAM 3 (text prompt) runs in its own env on Andrew's Legion (WSL2, RTX 5070 Laptop 8 GB, driver 577.05, torch cu128):
+  3.3 GB loaded, ~0.3 s/image, peak 3.9 GB; needs bfloat16 autocast; not in uv.lock (would break macOS `uv sync`).
+- Subject vs close-up: coverage <= 0.85 and outline share on the photo frame <= 0.6 (building 0.45 -> subject,
+  box.png 0.90 -> close-up). `plan_photo` adds lines longest first, tolerance capped at 3 mm (draw less, not coarser).
+- A dark stroke gives two Canny edges: straight lines within 1.5 % of the photo's long side are merged into one.
+- Arm: photo budget 1200 s (routine limit); the open-loop guard passes photos only at --margin 20-35 mm. Not drawn on
+  the arm yet. Mid-drawing re-anchoring (wrist-camera locate) is the fix.
+- WSL2 with ROS Humble sourced: `unset PYTHONPATH` before `uv run pytest` (ROS's launch_testing plugin needs lark).
+
 ### Green arm board view and markers (verified 2026-11-24, Raoul)
 - Board markers: ArUco DICT_4X4_50, black squares printed 21.6 mm (designed 22.5; the print was scaled ~96 %), from
   `scripts/make_marker_sheet.py`. Seen from the knob side: id0 top-left, id1 top-right, id2 bottom-right, id3 bottom-left
@@ -347,6 +357,14 @@ newest first, timestamped from the system clock).
 - Which LLM API for the agent.
 
 ## Log
+### 2026-12-07 20:31 EST | Andrew Haggstrom (+ Claude)
+- Photo pipeline on branch andrew/segment: scripts/segment.py (SAM 3 text prompt in its own env, or ISNet) -> mask;
+  src/etch_sim/outline.py: rectilinear outline, merged straight lines, plan_photo (auto mode, lines longest first,
+  tolerance capped at 3 mm); planner.plan_for_budget(max_tol_mm) (default None: unchanged); draw_shapes --photo/--mask,
+  s3_demo --photo/--mask, 4-panel PNG. tests/test_outline.py (17); 109 tests pass.
+- Arm not run: photos pass the open-loop end-stop guard only at --margin 20-35 mm. Next: re-anchor the guard from the
+  wrist-camera locate mid-drawing; try SAM 3 on photos of the real lab scene.
+
 ### 2026-11-29 20:07 EST | Raoul Bouri (+ Claude)
 - Handoff: README "Find the cursor with the wrist camera" + "Open work (handoff, 2026-11-29)" (branch/PR state and
   9 tasks: merge PRs, pen state across runs, drive-to-start in demo.py, agent loop, optional probe, erase, image->drawing,

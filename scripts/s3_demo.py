@@ -9,6 +9,7 @@ Writes out/s3/<name>.png (picture | drawn, route in red) and out/s3/results.json
   uv run python scripts/s3_demo.py                          # built-in test pictures
   uv run python scripts/s3_demo.py --image my.png --budget 600
   uv run python scripts/s3_demo.py --image photo.jpg --edges
+  uv run python scripts/s3_demo.py --photo home.jpg --mask out/segment/home_mask.png --budget 1500   # any photo
 
 Exit check: every route is one connected Manhattan path starting at the pen, drawn within 1.0 mm
 chamfer of its plan, and no part of the picture is missed: mean picture->route distance <= 2.5 mm.
@@ -25,6 +26,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from etch_sim import Calib, KernelBackend, OpenLoopDrawer, ToyKernel, ToyParams, chamfer
+from etch_sim.outline import plan_photo
 from etch_sim.planner import PlanParams, plan_for_budget
 
 OUT = Path(__file__).resolve().parent.parent / "out" / "s3"
@@ -57,7 +59,7 @@ def test_pictures() -> dict:
     return pics
 
 
-def run(name: str, image, budget_s: float, params: PlanParams) -> dict:
+def run(name: str, image, budget_s: float, params: PlanParams, photo: bool = False, mask=None) -> dict:
     toy = ToyKernel(ToyParams(), start_mm=PEN0)
     robot = KernelBackend(toy, seed=0)
     tp = ToyParams()
@@ -65,7 +67,12 @@ def run(name: str, image, budget_s: float, params: PlanParams) -> dict:
     drawer = OpenLoopDrawer(robot, calib)
     drawer.preload()
     pen = robot.observe_pen()                        # camera estimate, not ground truth
-    route = plan_for_budget(image, budget_s, PlanParams(**{**params.__dict__, "calib": calib}), pen_mm=pen)
+    pp = PlanParams(**{**params.__dict__, "calib": calib})
+    if photo:                                        # outline (mask) + straight lines, as much as fits the budget
+        route, info = plan_photo(np.asarray(image.convert("RGB")), mask, budget_s, pp, pen_mm=pen)
+        print(f"{name}: mode {info['mode']}, {info['lines_used']}/{info['lines_found']} straight lines")
+    else:
+        route = plan_for_budget(image, budget_s, pp, pen_mm=pen)
     mark = toy.mark()
     t0 = robot.clock_s
     drawer.draw(route.moves)
@@ -89,22 +96,26 @@ def run(name: str, image, budget_s: float, params: PlanParams) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", help="picture to draw (default: built-in test pictures)")
+    ap.add_argument("--photo", help="any photo: subject outline (--mask) + straight lines (etch_sim.outline.plan_photo)")
+    ap.add_argument("--mask", help="photo: subject mask PNG from scripts/segment.py")
     ap.add_argument("--budget", type=float, default=600.0, help="arm time budget per drawing, s (default 600)")
     ap.add_argument("--pitch", type=float, default=2.0)
     ap.add_argument("--edges", action="store_true", help="photo: use Canny edges instead of dark lines")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     params = PlanParams(pitch_mm=args.pitch, edges=args.edges)
-    pics = {Path(args.image).stem: Image.open(args.image)} if args.image else test_pictures()
+    src = args.photo or args.image
+    pics = {Path(src).stem: Image.open(src)} if src else test_pictures()
+    mask = np.asarray(Image.open(args.mask).convert("L")) > 127 if args.mask else None
 
     results, ok = {}, True
     hdr = f"{'picture':<8} {'tol':>4} {'switch':>6} {'est min':>7} {'sim min':>7} {'pic->rt':>7} {'rt->pic':>7} {'exec':>5} {'retrace':>7}"
     print(f"Budget {args.budget:.0f} s, pitch {args.pitch} mm\n{hdr}")
     for name, im in pics.items():
-        s = run(name, im, args.budget, params)
+        s = run(name, im, args.budget, params, photo=bool(args.photo), mask=mask)
         results[name] = s
         good = s["exec_chamfer_mm"] <= 1.0 and s["target_to_route_mm"] <= 2.5
-        ok &= good or bool(args.image)
+        ok &= good or bool(src)
         print(f"{name:<8} {s['tol_mm']:4.0f} {s['switches']:6d} {s['est_time_s'] / 60:7.1f} {s['sim_time_s'] / 60:7.1f} "
               f"{s['target_to_route_mm']:7.2f} {s['route_to_target_mm']:7.2f} {s['exec_chamfer_mm']:5.2f} "
               f"{s['retrace_mm']:5.0f}mm {'' if good else '  <- over the exit-check limits'}")

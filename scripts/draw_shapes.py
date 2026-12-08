@@ -7,10 +7,14 @@ Needs the aims-kinova motion server running with the toy's envelope, and the arm
     uv run python scripts/draw_shapes.py square --size 30 --start 36,16 --plan    # print the plan only
     uv run python scripts/draw_shapes.py square --size 30 --start 36,16 --pause   # draw, Enter before each line
     uv run python scripts/draw_shapes.py picture --image house --start 36,16 --budget 600 --plan
+    uv run python scripts/draw_shapes.py picture --photo home.jpg --mask out/segment/home_mask.png --start 36,16 --plan
 
 picture: Andrew's S3 planner (etch_sim.planner) turns an image into one continuous knob route from the pen,
 fitted to the whole screen inside an 8 mm margin, at the coarsest-needed staircase tolerance for --budget.
 --image is a file, or one of s3_demo's test pictures: house, circle, heart, pieces.
+--photo is any photo: etch_sim.outline.plan_photo draws the subject's outline (from --mask, made by scripts/segment.py)
+plus its straight lines, or the photo's straight lines when there is no subject; as much as fits in --budget.
+Writes out/photo/<photo>_panel.png (photo | mask | lines | route).
 
 --start is where the pen is now, in mm from the screen's left and bottom edges (estimate by eye or with
 a card). It is used to refuse shapes that would drive the pen into an end stop (that can snap the string).
@@ -29,11 +33,14 @@ from etch_sim.draw import Calib, OpenLoopDrawer, polyline, rectangle, spiral_out
 from etch_sim.draw import GraspFailed
 from etch_sim.endstop import EndStopRisk, GuardedDrawer, GuardParams, TravelGuard
 from etch_sim.kernel import ToyParams
+from etch_sim.outline import photo_panel, plan_photo
 from etch_sim.planner import PlanParams, plan_for_budget
 
 MARGIN_MM = 5.0
 SWITCH_S = 4.0           # release + grasp: 3.7 s median on the green arm 2026-11-24 (blue arm 2026-11-22: ~10 s)
 ROUTINE_MAX_S = 1800.0   # envelope max_duration_s: the server ends the routine after this
+PHOTO_BUDGET_S = 1200.0  # default --budget for --photo: the drawing must stay under 0.8 * ROUTINE_MAX_S (checked below)
+                         # including preload and the slow 15-deg steps near edges, which the planner does not count
 
 
 def shape_moves(name: str, size: float, steps: int):
@@ -80,7 +87,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("shape", choices=["square", "rectangle", "triangle", "circle", "spiral", "picture"])
     ap.add_argument("--image", help="picture: image file, or house / circle / heart / pieces")
-    ap.add_argument("--budget", type=float, default=600.0, help="picture: time budget, s (sets the staircase tolerance)")
+    ap.add_argument("--photo", help="picture: any photo; subject outline (--mask) + straight lines, see etch_sim.outline")
+    ap.add_argument("--mask", help="photo: subject mask PNG from scripts/segment.py (white = subject); none -> lines only")
+    ap.add_argument("--mode", choices=["auto", "outline", "lines", "both"], default="auto", help="photo: what to draw")
+    ap.add_argument("--budget", type=float, help="picture: time budget, s (default 600 for --image, "
+                    f"{PHOTO_BUDGET_S:.0f} for --photo)")
     ap.add_argument("--margin", type=float, default=8.0,
                     help="picture: blank border around the drawing, mm; the picture is scaled to fill the rest of the screen")
     ap.add_argument("--size", type=float, default=30.0, help="side / width / triangle leg / circle diameter / spiral outer width, mm")
@@ -108,11 +119,26 @@ def main() -> None:
     pre_mm = {ax: 0.0 if a.no_preload else (2 * calib.delta_deg[ax] + 10.0) * calib.k_mm_per_deg[ax] for ax in "xy"}  # at most
     origin = start + np.array([pre_mm["x"], pre_mm["y"]])
     if a.shape == "picture":
-        if not a.image:
-            raise SystemExit("picture needs --image")
+        if bool(a.image) == bool(a.photo):
+            raise SystemExit("picture needs --image or --photo (one of them)")
         pp = PlanParams(screen_mm=(toy.x.travel_mm, toy.y.travel_mm), margin_mm=a.margin, switch_s=SWITCH_S,
                         knob_speed_dps=speed, calib=calib)
-        route = plan_for_budget(picture(a.image), a.budget, pp, pen_mm=tuple(origin))
+        if a.photo:
+            from PIL import Image
+            a.budget = a.budget or PHOTO_BUDGET_S
+            photo = np.asarray(Image.open(a.photo).convert("RGB"))
+            mask = np.asarray(Image.open(a.mask).convert("L")) > 127 if a.mask else None
+            route, info = plan_photo(photo, mask, a.budget, pp, pen_mm=tuple(origin), mode=a.mode)
+            print(f"photo: mode {info['mode']}, outline {'yes' if info['outline'] else 'no'}, "
+                  f"{info['lines_used']}/{info['lines_found']} straight lines fit in {a.budget:.0f} s")
+            out = Path("out/photo") / f"{Path(a.photo).stem}_panel.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            photo_panel(photo, mask, info["lines"], route, pp.screen_mm,
+                        f"{Path(a.photo).name}  mode {info['mode']}  budget {a.budget:.0f} s").save(out)
+            print(f"panel: {out}")
+        else:
+            a.budget = a.budget or 600.0
+            route = plan_for_budget(picture(a.image), a.budget, pp, pen_mm=tuple(origin))
         moves, origin = route.moves, np.array(route.start_mm)
         st = route.stats
         print(f"planner: tol {st['tol_mm']:g} mm, {st['switches']} switches, picture->route {st['target_to_route_mm']:.1f} mm, "
@@ -125,7 +151,7 @@ def main() -> None:
     rows, t = plan(moves, calib, speed)
     t += 0.0 if a.no_preload else sum((2 * calib.delta_deg[ax] + 10) / speed + SWITCH_S for ax in "xy")
 
-    print(f"{a.shape} {a.image or f'{a.size:g} mm'}: {len(moves)} lines, {sum(r[0] != p[0] for r, p in zip(rows[1:], rows)) + 1} knob grasps, "
+    print(f"{a.shape} {a.image or a.photo or f'{a.size:g} mm'}: {len(moves)} lines, {sum(r[0] != p[0] for r, p in zip(rows[1:], rows)) + 1} knob grasps, "
           f"~{t / 60:.1f} min at {speed:g} deg/s")
     print(f"calib: k x {calib.k_mm_per_deg['x']} y {calib.k_mm_per_deg['y']} mm/deg, "
           f"backlash 2x{calib.delta_deg['x']:.1f} / 2x{calib.delta_deg['y']:.1f} deg on reversal")
@@ -202,7 +228,8 @@ def main() -> None:
         raise SystemExit(1)
     out = Path("hardware/draw_runs") / time.strftime(f"%Y%m%d-%H%M%S_{a.shape}.json")
     out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps({"shape": a.shape, "image": a.image, "budget_s": a.budget, "size_mm": a.size, "steps": a.steps, "start_mm": list(start),
+    out.write_text(json.dumps({"shape": a.shape, "image": a.image, "photo": a.photo, "mask": a.mask, "mode": a.mode,
+                               "budget_s": a.budget, "size_mm": a.size, "steps": a.steps, "start_mm": list(start),
                                "moves": moves, "calib": {"k": calib.k_mm_per_deg, "delta": calib.delta_deg},
                                "speed_dps": speed, "log": b.log}, indent=1))
     print(f"done in {time.time() - t0:.0f} s; log {out}. Photograph the screen square-on with a card in view.")
